@@ -16,11 +16,7 @@ import {
   serviceById,
   slotOccupied,
 } from './database.js';
-import {
-  enrichReplyForTelegram,
-  interpretFreeText,
-  isAiEnabled,
-} from './ai.js';
+import { answerUserQuestion, isAiEnabled } from './ai.js';
 import { getSession, patchDraft, resetToMenu, setState } from './session.js';
 
 initDatabase();
@@ -85,30 +81,56 @@ function buildConfirmSummary(draft) {
     .join('\n');
 }
 
-/** FAQ без сети (как раньше). */
-function keywordFaqReply(text) {
-  const lower = text.toLowerCase();
-  if (/адрес|где вы|локац/.test(lower)) {
-    return 'Мы находимся по адресу: ул. Примерная, 1 (данные для демо).';
-  }
-  if (/режим|час|работаете|открыт/.test(lower)) {
-    return 'Работаем ежедневно кроме воскресенья, с 10:00 до 18:00.';
-  }
-  if (/цен|стоим|сколько/.test(lower)) {
-    return listServices()
-      .map((s) => `• ${s.name}: от ${s.priceRub} ₽`)
-      .join('\n');
-  }
-  return 'Спасибо за сообщение. Если нужна запись — воспользуйтесь кнопкой «📅 Запись».';
+function messageLooksCyrillic(text) {
+  return /[\u0400-\u04FF]/.test(text);
 }
 
-/** План: LLM для намерения/FAQ/извлечения; без ключа — null. */
-async function freeTextViaLlmOrNull(text) {
+/** FAQ без сети (язык ответа совпадает с языком запроса — эвристика по кириллице). */
+function keywordFaqReply(text) {
+  const lower = text.toLowerCase();
+  const ru = messageLooksCyrillic(text);
+
+  if (ru) {
+    if (/адрес|где вы|локац/.test(lower)) {
+      return 'Мы находимся по адресу: ул. Примерная, 1 (данные для демо).';
+    }
+    if (/режим|час|работаете|открыт/.test(lower)) {
+      return 'Работаем ежедневно кроме воскресенья, с 10:00 до 18:00.';
+    }
+    if (/цен|стоим|сколько/.test(lower)) {
+      return listServices()
+        .map((s) => `• ${s.name}: от ${s.priceRub} ₽`)
+        .join('\n');
+    }
+    return 'Спасибо за сообщение. Если нужна запись — воспользуйтесь кнопкой «📅 Запись».';
+  }
+
+  if (/\b(where|address|location)\b/.test(lower)) {
+    return 'We are at: Example St. 1 (demo data).';
+  }
+  if (/\b(hours|open|opening|schedule|when do you)\b/.test(lower)) {
+    return 'We are open every day except Sunday, 10:00–18:00.';
+  }
+  if (/\b(price|cost|how much)\b/.test(lower)) {
+    return listServices()
+      .map((s) => `• ${s.name}: from ${s.priceRub} ₽`)
+      .join('\n');
+  }
+  return 'Thanks for your message. To book, use the «📅 Запись» button below.';
+}
+
+function fallbackUnknownReply(text) {
+  return messageLooksCyrillic(text)
+    ? 'Не понял сообщение. Выберите действие кнопкой ниже или нажмите «❓ Задать вопрос».'
+    : "I didn't quite get that. Use the buttons below or tap «❓ Задать вопрос» to ask.";
+}
+
+/** LLM по свободному тексту; без ключа — null. Перед запросом — индикатор набора. */
+async function freeTextViaLlmOrNull(ctx, text) {
   if (!isAiEnabled()) return null;
   try {
-    const ai = await interpretFreeText(text, buildAiContextBlock());
-    const ids = listServices().map((s) => s.id);
-    return enrichReplyForTelegram(ai, ids);
+    await ctx.sendChatAction('typing');
+    return await answerUserQuestion(text, buildAiContextBlock());
   } catch (e) {
     console.warn('LLM:', e.message);
     return null;
@@ -603,16 +625,15 @@ bot.on('text', async (ctx, next) => {
   }
 
   if (session.state === 'QUESTION') {
-    let answer = await freeTextViaLlmOrNull(text);
+    let answer = await freeTextViaLlmOrNull(ctx, text);
     if (!answer) answer = keywordFaqReply(text);
     await ctx.reply(answer, mainMenuKb());
     resetToMenu(uid);
     return;
   }
 
-  let fallbackUnknown =
-    'Не понял сообщение. Выберите действие кнопкой ниже или нажмите «❓ Задать вопрос».';
-  const aiUnknown = await freeTextViaLlmOrNull(text);
+  let fallbackUnknown = fallbackUnknownReply(text);
+  const aiUnknown = await freeTextViaLlmOrNull(ctx, text);
   if (aiUnknown) fallbackUnknown = aiUnknown;
 
   await ctx.reply(fallbackUnknown, mainMenuKb());

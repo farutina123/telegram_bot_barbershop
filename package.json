@@ -8,7 +8,9 @@
   },
   "scripts": {
     "start": "node src/bot.js",
-    "dev": "node --watch src/bot.js"
+    "dev": "node --watch src/bot.js",
+    "stop-bot": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/stop-bot.ps1",
+    "restart": "npm run stop-bot && ping 127.0.0.1 -n 4 >nul && npm start"
   },
   "dependencies": {
     "better-sqlite3": "^11.8.1",

@@ -346,7 +346,7 @@ export function slotOccupied(masterId, startIso, durationMin, excludeBookingId) 
 
 const WEEKDAY_RU = ['воскресенье', 'понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота'];
 
-/** Текст о салоне для системного промпта LLM (услуги, мастера, часы). */
+/** Блоки «Список услуг» и «FAQ» для пользовательского сообщения к LLM. */
 export function buildAiContextBlock() {
   const cfg = getScheduleConfig();
   const closed = cfg.exclude_weekdays
@@ -359,25 +359,32 @@ export function buildAiContextBlock() {
 
   const svcLines = services.map(
     (s) =>
-      `- id="${s.id}" ${s.name}, ${s.durationMin} мин, от ${s.priceRub} ₽`,
+      `- id="${s.id}" ${s.name}, ${s.durationMin} мин, ${s.priceRub} ₽`,
   );
-  const mLines = masters.map((m) => {
+
+  const address =
+    process.env.BARBERSHOP_ADDRESS?.trim() || 'ул. Примерная, 1 (демо).';
+
+  const shopName = process.env.BARBERSHOP_NAME?.trim() || 'Барбершоп';
+
+  const masterLines = masters.map((m) => {
     const svcIds = getDb()
       .prepare(
         'SELECT service_id FROM master_services WHERE master_id = ? ORDER BY service_id',
       )
       .all(m.id)
       .map((r) => r.service_id);
-    return `- id="${m.id}" ${m.name}, услуги: ${svcIds.join(', ')}`;
+    return `- id="${m.id}" ${m.name}; услуги по id: ${svcIds.join(', ') || '—'}`;
   });
 
-  return [
-    'Контекст барбершопа (ответы только по этим данным; адрес демо — ул. Примерная, 1):',
-    `Режим: каждый день кроме: ${closed || '—'}, часы ${cfg.work_start_h}:00–${cfg.work_end_h}:00.`,
-    'Услуги:',
-    ...svcLines,
+  const faqLines = [
+    `Название салона: «${shopName}».`,
+    `Адрес: ${address}`,
+    `Режим работы: каждый день, кроме ${closed || '—'}, с ${cfg.work_start_h}:00 до ${cfg.work_end_h}:00.`,
+    'Запись только через интерфейс бота: услуга → мастер → дата и время из доступных слотов.',
     'Мастера:',
-    ...mLines,
-    'Запись только через кнопки бота; точное время — из слотов после выбора услуги.',
-  ].join('\n');
+    ...masterLines,
+  ];
+
+  return ['Список услуг:', ...svcLines, '', 'FAQ:', ...faqLines].join('\n');
 }
